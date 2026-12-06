@@ -1,6 +1,6 @@
 /* ============================================================
    管理员模式
-   · 菜单里的「管理员」→ 输入密钥 → 服务端校验 → 拿到 24h token
+   · 菜单里的「管理员」→ 输入密钥 → 绑定浏览器并登录
    · 解锁后：发布文章 / 编辑文章 / 删除文章 / 删除评论
    ============================================================ */
 (function () {
@@ -12,6 +12,7 @@
   if (!base || !key) return;   // 没配 Supabase 就完全不出现管理员入口
 
   var TOKEN_KEY = 'zj_admin_token';
+  var BROWSER_KEY = 'zj_admin_browser';
   var CATS = window.ZJ_CATS || [];
 
   var token = null;
@@ -51,31 +52,127 @@
   }
 
   /* ---------------- 状态 ---------------- */
-  window.ZJ_ADMIN = { active: false, token: token };
+  window.ZJ_ADMIN = { active: false, token: null };
 
   function setActive(on) {
     window.ZJ_ADMIN.active = !!on;
+    window.ZJ_ADMIN.token = on ? token : null;
     document.body.classList.toggle('admin-mode', !!on);
     var link = document.getElementById('admin-link');
     if (link) link.textContent = on ? '退出管理' : '管理员';
     var bar = document.getElementById('admin-bar');
     if (on && !bar) {
       bar = el('div', { class: 'admin-bar', id: 'admin-bar' },
-        '<span>管理员模式</span><button type="button" class="admin-exit" id="admin-exit">退出</button>');
+        '<button type="button" class="admin-exit" id="admin-ip">在线与登录 IP</button>' +
+        '<button type="button" class="admin-exit" id="admin-exit">退出</button>');
       document.body.insertBefore(bar, document.body.firstChild);
-      bar.querySelector('#admin-exit').addEventListener('click', logout);
+      bar.querySelector('#admin-ip').addEventListener('click', openActivity);
+      bar.querySelector('#admin-exit').addEventListener('click', function () { signOut(false); });
     } else if (!on && bar) {
       bar.remove();
     }
-    if (on) mountAdminActions(); else unmountAdminActions();
+    if (on) {
+      mountAdminActions();
+    } else {
+      var activity = document.getElementById('admin-activity');
+      if (activity) activity.remove();
+      unmountAdminActions();
+    }
   }
 
-  function logout() {
-    if (token) { rpc('admin_logout', { p_token: token }).catch(function () {}); }
+  function clearSession() {
     token = null;
     try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
     setActive(false);
-    location.reload();
+  }
+
+  var signingOut = false;
+  function signOut(unbind) {
+    if (!token || signingOut) return;
+    signingOut = true;
+    rpc(unbind ? 'admin_unbind' : 'admin_logout', { p_token: token })
+      .then(function (result) {
+        if (unbind && result !== true) throw new Error('unbind');
+        clearSession();
+        location.reload();
+      })
+      .catch(function () {
+        alert(unbind ? '解除绑定失败，请刷新后重试。' : '退出失败，请检查网络后重试。');
+      })
+      .finally(function () { signingOut = false; });
+  }
+
+  function openActivity() {
+    if (document.getElementById('admin-activity')) return;
+    var mask = el('div', { class: 'admin-mask', id: 'admin-activity' });
+    mask.innerHTML =
+      '<div class="admin-dialog admin-dialog-wide" role="dialog" aria-modal="true" aria-label="在线与登录 IP">' +
+        '<h3>在线与登录 IP</h3>' +
+        '<p class="admin-hint">在线表示最近 5 分钟内有活动的管理员浏览器。登录记录显示近 90 天内最近 100 次成功登录。</p>' +
+        '<p class="admin-hint" id="admin-activity-status" role="status"></p>' +
+        '<div id="admin-activity-records"></div>' +
+        '<div class="admin-actions">' +
+          '<button type="button" class="btn ghost" id="admin-unbind">解除绑定并退出</button>' +
+          '<button type="button" class="btn ghost" id="admin-refresh">刷新</button>' +
+          '<button type="button" class="btn primary" id="admin-activity-close">关闭</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(mask);
+
+    var status = mask.querySelector('#admin-activity-status');
+    var records = mask.querySelector('#admin-activity-records');
+    var refresh = mask.querySelector('#admin-refresh');
+    var closeButton = mask.querySelector('#admin-activity-close');
+    function close() {
+      mask.remove();
+      var opener = document.getElementById('admin-ip');
+      if (opener) opener.focus();
+    }
+
+    function appendRecords(title, rows, empty) {
+      records.appendChild(el('h4', { text: title }));
+      if (!rows.length) {
+        records.appendChild(el('p', { class: 'admin-hint', text: empty }));
+        return;
+      }
+      var list = el('ul');
+      rows.forEach(function (row) {
+        var time = new Date(row.seen_at).toLocaleString('zh-CN');
+        list.appendChild(el('li', {
+          text: row.label + ' · ' + (row.ip || 'IP 未获取') + ' · ' + time
+        }));
+      });
+      records.appendChild(list);
+    }
+
+    function load() {
+      var requestToken = token;
+      if (!requestToken || refresh.disabled) return;
+      refresh.disabled = true;
+      status.textContent = '正在读取…';
+      rpc('admin_ip_activity', { p_token: requestToken })
+        .then(function (data) {
+          if (requestToken !== token) return;
+          records.replaceChildren();
+          appendRecords('近期在线', data.online, '暂无近期在线记录');
+          appendRecords('成功登录记录', data.logins, '暂无登录记录');
+          status.textContent = '';
+        })
+        .catch(function () { status.textContent = '读取失败，请刷新重试。'; })
+        .finally(function () { refresh.disabled = false; });
+    }
+
+    mask.addEventListener('click', function (e) { if (e.target === mask) close(); });
+    mask.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+    closeButton.addEventListener('click', close);
+    refresh.addEventListener('click', load);
+    mask.querySelector('#admin-unbind').addEventListener('click', function () {
+      if (confirm('解除当前密钥与此浏览器的绑定并退出？之后可用同一密钥绑定新浏览器。')) {
+        signOut(true);
+      }
+    });
+    closeButton.focus();
+    load();
   }
 
   /* ---------------- 登录弹窗 ---------------- */
@@ -84,7 +181,7 @@
     mask.innerHTML =
       '<div class="admin-dialog admin-dialog-lg" role="dialog" aria-modal="true" aria-label="管理员登录">' +
         '<h3>管理员登录</h3>' +
-        '<p class="admin-hint">输入密钥，校验通过后进入管理模式（24 小时内有效）。</p>' +
+        '<p class="admin-hint">首次登录会将密钥绑定到当前浏览器。登录会记录 IP 和时间，退出前会保持登录。</p>' +
         '<div class="admin-intro">' +
           '<h4>管理员能做什么</h4>' +
           '<ul>' +
@@ -94,11 +191,12 @@
             '<li>删除图集里的图片、修改文章阅读数</li>' +
             '<li>编辑经历（时间线）的节点</li>' +
             '<li>删除任何人的评论</li>' +
+            '<li>查看管理员在线 IP 和登录记录</li>' +
           '</ul>' +
           '<h4>怎么拿到密钥</h4>' +
-          '<p>本站不开放注册。<strong>找另一位管理员要一个密钥</strong>即可——密钥形如 <code>ZJ-XXXX-XXXX-XXXX</code>，五把互为等价，24 小时内免重复输入。</p>' +
+          '<p>请向站点负责人领取专用管理员密钥。换浏览器前，可在「在线与登录 IP」中解除绑定。</p>' +
         '</div>' +
-        '<input class="admin-input" id="admin-key-input" type="text" autocomplete="off" spellcheck="false" placeholder="ZJ-XXXX-XXXX-XXXX">' +
+        '<input class="admin-input" id="admin-key-input" aria-label="管理员密钥" type="password" autocomplete="current-password" maxlength="100">' +
         '<p class="admin-error" id="admin-error"></p>' +
         '<div class="admin-actions">' +
           '<button type="button" class="btn ghost" id="admin-cancel">取消</button>' +
@@ -112,29 +210,41 @@
     var okBtn = mask.querySelector('#admin-ok');
     input.focus();
 
-    function close() { mask.remove(); }
+    function close() { if (!okBtn.disabled) mask.remove(); }
     function submit() {
-      var v = (input.value || '').trim().toUpperCase();
+      if (okBtn.disabled) return;
+      var v = input.value.trim().toUpperCase();
       if (!v) { errEl.textContent = '请输入密钥'; return; }
+      var browserId;
+      try {
+        browserId = localStorage.getItem(BROWSER_KEY);
+        if (!browserId) {
+          browserId = crypto.randomUUID();
+          localStorage.setItem(BROWSER_KEY, browserId);
+        }
+      } catch (e) {
+        errEl.textContent = '请在 HTTPS 页面打开网站，并允许浏览器保存站点数据。';
+        return;
+      }
       okBtn.disabled = true;
       errEl.textContent = '校验中…';
-      rpc('admin_login', { p_key: v })
+      rpc('admin_login', { p_key: v, p_browser: browserId })
         .then(function (res) {
-          if (!res) {
-            errEl.textContent = '密钥无效';
-            okBtn.disabled = false;
+          if (res.status !== 'ok') {
+            errEl.textContent = res.status === 'bound'
+              ? '此密钥已绑定其他浏览器。请在原浏览器解除绑定。'
+              : '密钥无效';
             return;
           }
-          token = String(res).replace(/^"|"$/g, '');
-          try { localStorage.setItem(TOKEN_KEY, token); } catch (e) {}
-          close();
+          localStorage.setItem(TOKEN_KEY, res.token);
+          token = res.token;
+          mask.remove();
           setActive(true);
-          location.reload();
         })
         .catch(function () {
-          errEl.textContent = '校验失败，请检查网络';
-          okBtn.disabled = false;
-        });
+          errEl.textContent = '登录失败，请检查网络和浏览器的站点存储设置。';
+        })
+        .finally(function () { okBtn.disabled = false; });
     }
 
     okBtn.addEventListener('click', submit);
@@ -257,10 +367,11 @@
   function injectNav() {
     var nav = document.getElementById('nav');
     if (!nav) return;
-    var a = el('a', { href: '#', id: 'admin-link', title: '管理员入口' }, token ? '退出管理' : '管理员');
+    var a = el('a', { href: '#', id: 'admin-link', title: '管理员入口' }, '管理员');
     a.addEventListener('click', function (e) {
       e.preventDefault();
-      if (window.ZJ_ADMIN.active) { logout(); } else { openLogin(); }
+      if (window.ZJ_ADMIN.active) { signOut(false); }
+      else if (!document.getElementById('admin-mask')) { openLogin(); }
     });
     // 菜单移到左上角后，管理员入口放到右侧工具区，避免挤在一起
     var tools = document.querySelector('.header-tools');
@@ -272,18 +383,31 @@
     }
   }
 
-  function verify() {
-    if (!token) return;
-    rpc('admin_check', { p_token: token })
-      .then(function (ok) {
-        if (ok === true) { setActive(true); }
-        else { token = null; try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  var checkingToken = null;
+  function refreshPresence() {
+    var currentToken = token;
+    if (!currentToken || currentToken === checkingToken || document.hidden) return;
+    checkingToken = currentToken;
+    rpc('admin_presence', { p_token: currentToken })
+      .then(function (valid) {
+        if (token !== currentToken) return;
+        if (!valid) clearSession();
+        else if (!window.ZJ_ADMIN.active) setActive(true);
       })
-      .catch(function () { /* 网络问题就先不启用 */ });
+      .catch(function () { /* 下一次活动检查会重试 */ })
+      .finally(function () { if (checkingToken === currentToken) checkingToken = null; });
   }
 
   injectNav();
-  verify();
+  refreshPresence();
+  window.setInterval(refreshPresence, 60000);
+  document.addEventListener('visibilitychange', refreshPresence);
+  window.addEventListener('storage', function (e) {
+    if (e.storageArea !== localStorage || (e.key !== TOKEN_KEY && e.key !== null)) return;
+    token = localStorage.getItem(TOKEN_KEY);
+    setActive(false);
+    refreshPresence();
+  });
 
   // 文章渲染完成后（异步），如果已是管理员，补挂编辑/删除按钮
   window.addEventListener('zj-post-ready', function () {

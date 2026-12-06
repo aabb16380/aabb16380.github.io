@@ -259,14 +259,14 @@ document.write('<link rel="stylesheet" href="assets/styles.css?v=20261107b1' + w
     ['assets/site-config.js', false],
     ['assets/posts.js', false],
     ['assets/content.js', false],
-    ['assets/admin.js', true],
+    ['assets/admin.js', true, 'admin-access-1'],
     ['assets/journey.js', true],
       ['assets/boards.js', true],
     ['assets/posts-render.js', true],
     ['assets/main.js', true]
   ];
   for (var i = 0; i < list.length; i++) {
-    document.write('<script src="' + list[i][0] + '?v=20261107b1' + T + '"' + (list[i][1] ? ' defer' : '') + '><\/script>');
+    document.write('<script src="' + list[i][0] + '?v=' + (list[i][2] || '20261107b1') + T + '"' + (list[i][1] ? ' defer' : '') + '><\/script>');
   }
 })();
 </script>

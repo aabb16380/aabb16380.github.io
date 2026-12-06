@@ -351,7 +351,8 @@ python -m http.server 8000
    - 区域选 **Southeast Asia (Singapore)**，离国内最近
 2. 项目建好后，左侧 **SQL Editor** → New query → 依次执行两个文件：
    1. **`supabase/schema.sql`**（建表 + 函数 + 权限）
-   2. **`supabase/seed.sql`**（写入 5 个管理员密钥的哈希 + 现有 8 篇文章）
+   2. **`supabase/seed.sql`**（写入现有管理员密钥的哈希和文章）
+   3. **`supabase/patch-admin-access.sql`**（绑定浏览器、会话与登录 IP）
 3. 左侧 **Project Settings → API**，复制两个值：
    - **Project URL**（形如 `https://abcdefgh.supabase.co`）
    - **anon public** 那一长串 key
@@ -393,11 +394,13 @@ python -m http.server 8000
 
 ### 怎么进
 
-点「管理员」→ 输入密钥（`ZJ-XXXX-XXXX-XXXX`）→ 校验通过后进入管理模式，**24 小时内有效**，
-存在浏览器本地，过期自动失效，点「退出管理」立即注销。
+点「管理员」并输入站点负责人发放的专用密钥。密钥在首次成功登录时绑定到当前浏览器。新会话可在刷新页面或关闭浏览器后继续使用，直到主动退出或站点负责人撤销权限。升级前的会话保留原先的有效期，重新登录后使用新会话。
 
-密钥一共 5 个，明文只在本地 `admin-keys.txt`，**数据库里只存 sha256**。
-要作废某个密钥：Supabase → `admin_keys` → 把对应那行的 `enabled` 改成 `false`。
+更换浏览器前，打开「在线与登录 IP」，选择「解除绑定并退出」。普通退出会注销会话并保留浏览器绑定。如果原浏览器不可用，站点负责人可以根据 `admin_keys` 中的管理员标签定位对应的 `key_hash`，清空该行的 `browser_hash` 并删除 `admin_sessions` 中该密钥的会话，再让管理员重新登录。将 `enabled` 设为 `false` 会立即取消会话的管理权限。
+
+### 更新现有站点
+
+在站点的 Supabase SQL Editor 中执行 `supabase/patch-admin-access.sql`，随后发布前端。分配新密钥时，生成随机密钥并把它的 SHA-256 和管理员标签写入 `admin_keys`。密钥原文只交给对应管理员。
 
 ### 能做什么
 
@@ -408,14 +411,11 @@ python -m http.server 8000
 | 删除文章 | 同上的 **删除**（只删数据库里的，不影响 `content/posts/` 的 md） |
 | 删除评论 | 每条评论右侧的 **删除** |
 
-### 为什么这样做是安全的
+### 在线与登录 IP
 
-- 密钥校验在 **Supabase 的 `admin_login()` 函数里**，前端只提交明文、拿回 token；
-- 所有写操作都会在函数内部校验 token，改前端 JS 绕不过去；
-- `admin_keys` 表开了 RLS 但没建策略，前端根本读不到；
-- token 存在 `admin_sessions`，24 小时过期，可随时删行强制下线。
+管理员工具条中的「在线与登录 IP」显示最近 5 分钟向站点后端报告活动的管理员浏览器，以及近 90 天内最近 100 次成功登录。IP 由 Supabase 网关的请求信息提供，可能是代理或 VPN 的出口地址。普通读者无需登录，记录范围为管理员活动。
 
-> ⚠️ 密钥等同于管理员密码：别截图发群、别提交进仓库。泄露就去 `admin_keys` 把 `enabled` 关掉。
+数据库只保存密钥与浏览器标识的哈希。登录记录通过校验管理员会话的数据库函数读取，页面只向已经验证的会话显示管理入口。
 
 ### 文章存在哪
 
