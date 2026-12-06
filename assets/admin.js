@@ -108,9 +108,10 @@
     mask.innerHTML =
       '<div class="admin-dialog admin-dialog-wide" role="dialog" aria-modal="true" aria-label="在线与登录 IP">' +
         '<h3>在线与登录 IP</h3>' +
-        '<p class="admin-hint">在线表示最近 5 分钟内有活动的管理员浏览器。登录记录显示近 90 天内最近 100 次成功登录。</p>' +
+        '<p class="admin-hint">页面可见时每分钟上报一次，5 分钟内有上报显示为在线。近期在线按管理员和 IP 去重，最多显示 200 条。</p>' +
         '<p class="admin-hint" id="admin-activity-status" role="status"></p>' +
-        '<div id="admin-activity-records"></div>' +
+        '<div id="admin-activity-records" role="region" aria-label="IP 记录" tabindex="0" style="max-height:50vh;overflow:auto"></div>' +
+        '<p class="admin-hint">IP 属地为估算。<a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a></p>' +
         '<div class="admin-actions">' +
           '<button type="button" class="btn ghost" id="admin-unbind">解除绑定并退出</button>' +
           '<button type="button" class="btn ghost" id="admin-refresh">刷新</button>' +
@@ -129,7 +130,7 @@
       if (opener) opener.focus();
     }
 
-    function appendRecords(title, rows, empty) {
+    function appendRecords(title, rows, empty, showOnline) {
       records.appendChild(el('h4', { text: title }));
       if (!rows.length) {
         records.appendChild(el('p', { class: 'admin-hint', text: empty }));
@@ -138,9 +139,17 @@
       var list = el('ul');
       rows.forEach(function (row) {
         var time = new Date(row.seen_at).toLocaleString('zh-CN');
-        list.appendChild(el('li', {
-          text: row.label + ' · ' + (row.ip || 'IP 未获取') + ' · ' + time
-        }));
+        var item = el('li', { text: row.label + ' · ' + (row.ip || 'IP 未获取') + ' · ' });
+        var region = el('span', { text: row.ip ? '查询属地中' : '属地未知' });
+        item.appendChild(region);
+        item.appendChild(document.createTextNode(' · ' + time + (showOnline ? (row.online ? ' · 在线' : ' · 已离线') : '')));
+        list.appendChild(item);
+        if (row.ip) {
+          import('./ip-region.js?v=dbip-202612')
+            .then(function (geo) { return geo.ipRegion(row.ip); })
+            .then(function (name) { region.textContent = name || '属地未知'; })
+            .catch(function () { region.textContent = '属地暂不可用'; });
+        }
       });
       records.appendChild(list);
     }
@@ -150,13 +159,21 @@
       if (!requestToken || refresh.disabled) return;
       refresh.disabled = true;
       status.textContent = '正在读取…';
-      rpc('admin_ip_activity', { p_token: requestToken })
-        .then(function (data) {
+      var payload = { p_token: requestToken };
+      var recent = rpc('admin_recent_ip_activity', payload).catch(function () { return null; });
+      Promise.all([rpc('admin_ip_activity', payload), recent])
+        .then(function (result) {
           if (requestToken !== token) return;
+          var data = result[0];
+          var history = result[1];
           records.replaceChildren();
-          appendRecords('近期在线', data.online, '暂无近期在线记录');
-          appendRecords('成功登录记录', data.logins, '暂无登录记录');
-          status.textContent = '';
+          if (history) {
+            appendRecords('近期在线', history, '暂无近期在线记录', true);
+          } else {
+            appendRecords('当前在线', data.online, '暂无在线管理员');
+          }
+          appendRecords('成功登录记录（近 90 天，最多 100 条）', data.logins, '暂无登录记录');
+          status.textContent = history ? '' : '近期在线历史暂不可用。';
         })
         .catch(function () { status.textContent = '读取失败，请刷新重试。'; })
         .finally(function () { refresh.disabled = false; });

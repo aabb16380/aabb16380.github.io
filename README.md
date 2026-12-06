@@ -353,6 +353,7 @@ python -m http.server 8000
    1. **`supabase/schema.sql`**（建表 + 函数 + 权限）
    2. **`supabase/seed.sql`**（写入现有管理员密钥的哈希和文章）
    3. **`supabase/patch-admin-access.sql`**（绑定浏览器、会话与登录 IP）
+   4. **`supabase/patch-admin-recent-ip.sql`**（近期在线历史）
 3. 左侧 **Project Settings → API**，复制两个值：
    - **Project URL**（形如 `https://abcdefgh.supabase.co`）
    - **anon public** 那一长串 key
@@ -400,7 +401,7 @@ python -m http.server 8000
 
 ### 更新现有站点
 
-在站点的 Supabase SQL Editor 中执行 `supabase/patch-admin-access.sql`，随后发布前端。分配新密钥时，生成随机密钥并把它的 SHA-256 和管理员标签写入 `admin_keys`。密钥原文只交给对应管理员。
+在站点的 Supabase SQL Editor 中按顺序执行尚未运行的 `supabase/patch-admin-access.sql` 和 `supabase/patch-admin-recent-ip.sql`，随后发布前端。分配新密钥时，生成随机密钥并把它的 SHA-256 和管理员标签写入 `admin_keys`。密钥原文只交给对应管理员。
 
 ### 能做什么
 
@@ -413,7 +414,9 @@ python -m http.server 8000
 
 ### 在线与登录 IP
 
-管理员工具条中的「在线与登录 IP」显示最近 5 分钟向站点后端报告活动的管理员浏览器，以及近 90 天内最近 100 次成功登录。IP 由 Supabase 网关的请求信息提供，可能是代理或 VPN 的出口地址。普通读者无需登录，记录范围为管理员活动。
+管理员工具条中的「在线与登录 IP」显示近 90 天内最近活动的 200 条管理员与 IP 组合，同一组合只保留最后一次活动时间。页面可见时约每分钟登记一次，5 分钟内有登记显示为在线。成功登录即时登记，登录记录显示近 90 天内最近 100 次。IP 可能是代理或 VPN 的出口地址。普通读者无需登录，记录范围为管理员活动。
+
+IP 属地使用 [DB-IP City Lite 2026 年 12 月数据](https://db-ip.com/db/lite.php)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。站点将中国大陆地址归并到省级、其他地区归并到国家或地区，并在浏览器查询随站发布的数据。用 `python scripts/build-ip-region.py <CSV 压缩包> <版本目录>` 重新生成数据，随后更新 `assets/ip-region.js` 中的版本目录。
 
 数据库只保存密钥与浏览器标识的哈希。登录记录通过校验管理员会话的数据库函数读取，页面只向已经验证的会话显示管理入口。
 
